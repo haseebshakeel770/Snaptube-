@@ -21,18 +21,28 @@ jobs:
 
       - name: Fix mipmap paths and Kotlin files
         run: |
-          PROJECT_DIR=$(find extracted_project -maxdepth 3 -name "settings.gradle.kts" -exec dirname {} \; | head -n 1)
-          APP_MAIN="$PROJECT_DIR/app/src/main"
-          RES_DIR="$APP_MAIN/res"
-          mkdir -p "$RES_DIR"
-          for d in "$APP_MAIN"/mipmap-*; do
-            if [ -d "$d" ]; then
-              cp -rn "$d" "$RES_DIR/"
-            fi
-          done
+          python3 - <<'PY'
+          import glob, os, shutil
 
-          cat <<'EOF' > "$APP_MAIN/java/com/videodownloader/app/util/CompletionNotifier.kt"
-package com.videodownloader.app.util
+          proj_dirs = [os.path.dirname(p) for p in glob.glob("extracted_project/**/settings.gradle.kts", recursive=True)]
+          project_dir = proj_dirs[0] if proj_dirs else "extracted_project"
+          app_main = os.path.join(project_dir, "app", "src", "main")
+          res_dir = os.path.join(app_main, "res")
+          os.makedirs(res_dir, exist_ok=True)
+
+          for src_mip in glob.glob(os.path.join(app_main, "mipmap-*")):
+              if os.path.isdir(src_mip):
+                  dst_mip = os.path.join(res_dir, os.path.basename(src_mip))
+                  os.makedirs(dst_mip, exist_ok=True)
+                  for f in os.listdir(src_mip):
+                      s = os.path.join(src_mip, f)
+                      d = os.path.join(dst_mip, f)
+                      if os.path.isfile(s) and not os.path.exists(d):
+                          shutil.copy2(s, d)
+
+          notif_path = os.path.join(app_main, "java", "com", "videodownloader", "app", "util", "CompletionNotifier.kt")
+          with open(notif_path, "w", encoding="utf-8", newline="\n") as f:
+              f.write("""package com.videodownloader.app.util
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -62,17 +72,18 @@ object CompletionNotifier {
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle("Download Completed")
             .setContentText("$title • Saved to $location")
-            .setStyle(NotificationCompat.BigTextStyle().bigText("$title\nSaved to $location"))
+            .setStyle(NotificationCompat.BigTextStyle().bigText("$title\\nSaved to $location"))
             .setAutoCancel(true)
             .build()
 
         manager.notify(title.hashCode(), notification)
     }
 }
-EOF
+""")
 
-          cat <<'EOF' > "$APP_MAIN/java/com/videodownloader/app/viewmodel/MainViewModel.kt"
-package com.videodownloader.app.viewmodel
+          vm_path = os.path.join(app_main, "java", "com", "videodownloader", "app", "viewmodel", "MainViewModel.kt")
+          with open(vm_path, "w", encoding="utf-8", newline="\n") as f:
+              f.write("""package com.videodownloader.app.viewmodel
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
@@ -201,7 +212,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (directUrl.isNullOrBlank()) {
             _searchState.update {
                 it.copy(
-                    noticeMessage = "Direct MP4 download is not available for \"${item.title}\" via YouTube Data API."
+                    noticeMessage = "Direct MP4 download is not available for \\"${item.title}\\" via YouTube Data API."
                 )
             }
             return
@@ -370,7 +381,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 }
-EOF
+""")
+          print("Fixed mipmap paths and Kotlin source files.")
+          PY
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
